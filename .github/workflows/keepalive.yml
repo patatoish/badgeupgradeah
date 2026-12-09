@@ -1,0 +1,25 @@
+name: Keepalive
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  touch-latest-commit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Update latest commit timestamp without adding commits or touching tags
+        run: |
+          AUTHOR_NAME="$(git log -1 --format='%an')"
+          AUTHOR_EMAIL="$(git log -1 --format='%ae')"
+          git config user.name "$AUTHOR_NAME"
+          git config user.email "$AUTHOR_EMAIL"
+          git commit --amend --no-edit --reset-author
+          git push --force-with-lease origin HEAD:main
