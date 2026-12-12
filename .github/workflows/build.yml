@@ -1,0 +1,25 @@
+name: Build Windows Binary
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build release binary
+        run: cargo build --release --locked -p badgeupgrader
+      - name: Stage binary
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp target/release/badgeupgrader.exe dist/badgeupgrader-windows-x86_64.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: badgeupgrader-windows-x86_64
+          path: dist/badgeupgrader-windows-x86_64.exe
