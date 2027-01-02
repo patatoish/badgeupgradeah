@@ -7,7 +7,6 @@ use badgeupgrader_core::{
         TelemetryEventFabricator,
     },
     gametime::{self, AutoProgress},
-    github,
     hypesquad::{self, House},
     reqwest,
     secret_store,
@@ -40,10 +39,6 @@ async fn main() {
     updater::cleanup_old_binary();
     tui::enter_ui();
     if ensure_update_check(&client, theme.palette()).await {
-        tui::leave_ui();
-        return;
-    }
-    if !ensure_github_gate(&client, &mut state, theme.palette()).await {
         tui::leave_ui();
         return;
     }
@@ -143,141 +138,6 @@ async fn ensure_update_check(client: &reqwest::Client, p: Palette) -> bool {
         }
     }
     false
-}
-
-async fn ensure_github_gate(client: &reqwest::Client, state: &mut AccountSessionState, p: Palette) -> bool {
-    tui::draw_header(p, "GitHub Verification");
-
-    let mut token = state.github_token.clone();
-    let mut starred_res: Option<bool> = None;
-    let mut star_status: u16 = 0;
-    let mut star_err: Option<String> = None;
-
-    for _attempt in 0..2 {
-        if token.is_empty() {
-            let intro = vec![
-                "BadgeUpgrader requires GitHub verification before setup:".to_string(),
-                format!("1. Star:   https://github.com/{}", github::STAR_REPO),
-                format!("2. Follow: https://github.com/{}", github::FOLLOW_USER),
-                String::new(),
-                "Complete both steps, then continue to GitHub Device Login.".to_string(),
-            ];
-            tui::panel(p, "GitHub Gate", &intro);
-            tui::pause(p, "start GitHub login");
-
-            let dev = match github::start_device_flow(client).await {
-                Ok(d) => d,
-                Err(e) => {
-                    tui::err(p, "github", &e.to_string());
-                    tui::pause(p, "exit");
-                    return false;
-                }
-            };
-
-            let copied = tui::copy_to_clipboard(&dev.user_code);
-            let opened = github::open_browser(&dev.verification_uri);
-            let mut info_lines = vec![
-                format!("URL:  {}", dev.verification_uri),
-                format!("Code: {}", dev.user_code),
-            ];
-            if opened && copied {
-                info_lines.push("Browser opened and code copied to clipboard — paste & authorize.".to_string());
-            } else if opened {
-                info_lines.push("Browser opened — enter the code above and authorize.".to_string());
-            } else if copied {
-                info_lines.push("Code copied to clipboard — open the URL above and paste it.".to_string());
-            } else {
-                info_lines.push("Open the URL above in your browser and enter the code.".to_string());
-            }
-
-            tui::draw_header(p, "GitHub Device Login");
-            tui::panel(p, "Authorize BadgeUpgrader", &info_lines);
-            println!();
-            tui::info(p, "github", "waiting for you to approve in the browser...");
-
-            match github::poll_device_token(client, &dev.device_code, dev.interval, dev.expires_in).await {
-                Ok(t) => {
-                    token = t;
-                    state.github_token = token.clone();
-                    let _ = state.persist();
-                }
-                Err(e) => {
-                    tui::err(p, "github", &e.to_string());
-                    tui::pause(p, "exit");
-                    return false;
-                }
-            }
-        } else {
-            tui::info(p, "github", "checking repo star & follow...");
-        }
-
-        let (s, st, err) = github::check_star(client, &token).await;
-        starred_res = s;
-        star_status = st;
-        star_err = err;
-        if st != 401 {
-            break;
-        }
-        state.github_token.clear();
-        let _ = state.persist();
-        token.clear();
-    }
-
-    match starred_res {
-        None => {
-            let reason = star_err.unwrap_or_else(|| format!("HTTP {star_status}"));
-            tui::err(p, "star", &format!("could not verify star ({reason})."));
-            tui::pause(p, "exit");
-            return false;
-        }
-        Some(false) => {
-            tui::err(
-                p,
-                "star",
-                &format!(
-                    "you have not starred {}. Star https://github.com/{} and run BadgeUpgrader again.",
-                    github::STAR_REPO,
-                    github::STAR_REPO
-                ),
-            );
-            tui::pause(p, "exit");
-            return false;
-        }
-        Some(true) => {}
-    }
-
-    let (followed, login, fst, ferr) = github::check_follow(client, &token).await;
-    match followed {
-        None => {
-            let reason = ferr.unwrap_or_else(|| format!("HTTP {fst}"));
-            tui::err(p, "follow", &format!("could not verify follow ({reason})."));
-            tui::pause(p, "exit");
-            return false;
-        }
-        Some(false) => {
-            tui::err(
-                p,
-                "follow",
-                &format!(
-                    "you are not following {}. Follow https://github.com/{} and run BadgeUpgrader again.",
-                    github::FOLLOW_USER,
-                    github::FOLLOW_USER
-                ),
-            );
-            tui::pause(p, "exit");
-            return false;
-        }
-        Some(true) => {}
-    }
-
-    if !login.is_empty() && login != state.github_user {
-        state.github_user = login.clone();
-        let _ = state.persist();
-    }
-
-    tui::ok(p, "star", &format!("verified ({})", github::STAR_REPO));
-    tui::ok(p, "follow", &format!("verified ({})", github::FOLLOW_USER));
-    true
 }
 
 async fn ensure_first_run_setup(client: &reqwest::Client, state: &mut AccountSessionState, p: Palette) {
